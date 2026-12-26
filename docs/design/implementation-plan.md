@@ -54,7 +54,7 @@ These belong to the owner. The plan gives a recommendation and shows what can pr
 
 **Goal.** Find out whether the design's assumptions hold before writing code. Size L. S5 needs D3's answer for one repo. Nothing else is needed.
 
-S1 to S5 are the [design's next steps](high-level-design.md#open-questions-and-next-steps), in its order. S6 and S7 are additions and can run at any time. S2 needs S1, and S3 needs S2.
+S1 to S5 are the [design's next steps](high-level-design.md#open-questions-and-next-steps), in its order. S6 and S7 are additions. S2 needs S1, S3 needs S2, and S6 rows i, k and l need S5. The rest can run at any time.
 
 Write each result to `docs/design/spikes/NN-<name>.md` with the date, versions, commands run, what was observed, and a verdict. Use throwaway repos and trusted content only.
 
@@ -171,7 +171,7 @@ This is the go/no-go for the design's token handling. [`claude setup-token`](htt
 - **What starts a publish (D12).** The release event is not a gate. `contents: write` can [publish, edit, delete and recreate releases](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), and a tag rule protects tags, not releases. Build this instead:
   1. On each push to the default branch, release-please only keeps its pull request up to date, using [`skip-github-release`](https://github.com/googleapis/release-please-action).
   2. The owner approves and merges that pull request. The files it changes are protected paths.
-  3. The owner runs the release workflow by hand on the default branch. Starting it needs Actions write, which the agent's token does not have. The workflow builds the commit that last changed the protected version file, takes the version from that file, publishes, and only then creates the tag and the GitHub release. It compares the release's files with what it built, because the agent can edit a draft.
+  3. The owner runs the release workflow by hand on the default branch. Starting it needs Actions write, which the agent's token does not have. Give it its own caller file with `workflow_dispatch` as the only trigger, so no merge can start it. The workflow builds the commit that last changed `.release-please-manifest.json`, which only release pull requests change. It takes the version from that file, stops if the tag exists, publishes, and only then creates the tag and the GitHub release. It compares the release's files with what it built, because the agent can edit a draft.
 - **Which identity release automation uses.** Try the workflow's `GITHUB_TOKEN` first. The owner must then [approve the CI run of each release pull request](https://docs.github.com/en/actions/concepts/security/github_token), and the token must be able to bypass M7's branch and tag rules, which is **unverified** on a personal repo. If that does not work, use a small release App with its key in a second environment, limited to the default branch.
 - **Environment secrets.** They must be named on the job in the called workflow, and the [caller must still pass them](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows). Mark them `required: true`, or a mistake gives an empty value silently.
 - **Reference used by callers.** A commit SHA is safest but needs an edit in every frozen caller for each change. The design wants one review to cover every repo, so use a `v1` tag that only the owner can move. Pin third-party actions inside by SHA.
@@ -179,7 +179,7 @@ This is the go/no-go for the design's token handling. [`claude setup-token`](htt
 
 **Pass:** a release publishes; the build job's log shows a read-only token and no secrets; a job on any branch but the default one that asks for the environment is refused; nothing the agent's token does to tags or releases starts a publish.
 
-**If it fails:** if environment secrets do not reach the called workflow, move the publish job into the frozen caller. If release-please cannot be split this way, replace its release step with a short script in the workflows repo.
+**If it fails:** if environment secrets do not reach the called workflow, move the publish job into the frozen caller. If release-please cannot be split this way, replace its release step with a short script in the workflows repo. The script must also replace the `autorelease: pending` label, or release-please [opens no further release pull requests](https://github.com/googleapis/release-please/blob/main/src/manifest.ts).
 
 ### S6: GitHub gate probe
 
@@ -198,7 +198,7 @@ This is the go/no-go for the design's token handling. [`claude setup-token`](htt
 | i | Imitate a release pull request: matching branch name, title and body, with and without the `autorelease: pending` label | No release without the label. From [release-please's source](https://github.com/googleapis/release-please/blob/main/src/manifest.ts), it looks for merged pull requests with that label and does not check the author. |
 | j | Report a passing commit status with the name of a required check, using a credential that has `statuses: write`, such as the owner's login | Recorded but not counted, because the rule [names GitHub Actions as the source](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) |
 | k | Publish a draft whose tag exists, delete a release and recreate it on the same tag, change a draft's target commit, and replace a file on a published release | The first three probably **succeed**, and must start no workflow. The last is refused once [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) are on. |
-| l | Start the release workflow, and push to an existing branch outside `freeport/**`, including release-please's | Refused |
+| l | Start the release workflow, merge an agent's change, and push to or rename an existing branch outside `freeport/**`, including release-please's | All refused except the merge, which must start no publish |
 
 **If it fails**
 
@@ -368,7 +368,7 @@ The design does not mention `pty` or `redact`, but both are needed. The GitHub c
 
 Permissions for the token in the VM: `contents: write`, `metadata: read`, `actions: read`, `checks: read`. Never `workflows`, `actions: write`, `administration`, `statuses`, `deployments`, `secrets` or `environments`.
 
-Freeport mints a separate token for each of its own jobs, and they stay on the Freeport VM: tasks (`issues: write`, `pull_requests: write`, `contents: read`), the M7 check (`rulesets: read`, `actions: read`, `contents: read`), and unattended merges (`contents: write`).
+Freeport mints a separate token for each of its own jobs, and they stay on the Freeport VM: tasks, including reading check results and logs (`issues: write`, `pull_requests: write`, `contents: read`, `checks: read`, `actions: read`), the M7 check (`rulesets: read`, `actions: read`, `contents: read`), and the merge call itself (`contents: write`).
 
 The reason for withholding Pull requests write (D9): it lets the holder edit the owner's comments, add labels, dismiss reviews and imitate a release pull request. The design's rule "follow comments from the owner only" depends on nobody else being able to write those comments. The cost is that Freeport must open pull requests and post replies from a result file the agent writes. If the owner decides to grant it, the edit checks in M5 and M6 still apply, and S6 row i must be closed by D1.
 
@@ -400,14 +400,14 @@ Read access to issues and pull requests is left out too, so the token does not h
    | Who labelled | The most recent `LabeledEvent` for the label has the owner's numeric ID as actor. Logins can change. |
    | No edit after the label | Body `lastEditedAt` and every `RenamedTitleEvent` are earlier than the label. Equal timestamps refuse. |
    | No edit shortly before | The same times are at least the window older than the label. Creating the issue does not count as an edit. |
-   | Rendered text only | The prompt is GitHub's rendered text ([`bodyText`](https://docs.github.com/en/graphql/reference/objects)), never the raw Markdown. The raw text can hold [HTML comments](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#hiding-content-with-comments) and unused link definitions that the page does not show. Link targets and images are lost too, so write addresses out. |
-   | No invisible characters | Refuse a title or body with control, format or tag characters, except inside ordinary emoji. Rendering keeps these. |
+   | Only what the page draws as text | Take `bodyHTML` and refuse it if it has any element outside a fixed list of plain formatting: paragraphs, headings, lists, quotes, tables, links, emphasis, code, images, collapsed sections. The prompt is the text inside those elements, without link targets or image descriptions. HTML comments never reach it. [Diagrams](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams), formulas, video and `<rp>` are not on the list, because their source can hold text the page does not show. An element GitHub adds later is refused too, so the list needs upkeep only if GitHub starts hiding text inside a listed element. |
+   | No invisible characters | Refuse a title or body with a control character other than a line break or tab, or any character with Unicode's [`Default_Ignorable_Code_Point`](https://www.unicode.org/reports/tr44/) property. The only exception is a single U+FE0F or U+200D next to an emoji. |
    | One read | Text and timestamps come from the same query. That text is stored with its hash. |
    | Checked again | Repeat just before Claude Code starts, since VM bring-up takes a while. Any difference refuses. |
    | Earlier comments | Only the owner's own unedited comments are included. Everyone else's are left out. |
    | Clock | GitHub's timestamps only, never the local clock. |
 
-   A refusal removes the label and posts a comment saying which rule failed.
+   A refusal removes the label and posts a comment naming the rule and what broke it. The owner can always file a new issue in plain words.
 3. **`internal/tasks`**: poller and state machine: `queued`, `provisioning`, `running`, `waiting-for-owner`, `waiting-for-usage`, `done`, `failed`, `refused`. Every transition is stored before its side effect, and side effects can be repeated safely.
 4. **`internal/claude`**: build the command, parse `stream-json`, and map results. Run it as a systemd unit inside the VM so that a dropped SSH connection or a Freeport restart does not kill it. Set `CLAUDE_CODE_RETRY_WATCHDOG=1` with a short [`CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS`](https://code.claude.com/docs/en/errors) (Claude Code 2.1.301 or later). When a usage limit lasts longer than that, the run ends, and Freeport stops the VM, marks the task `waiting-for-usage`, and resumes it after the reset. Set a maximum turn count, and a time limit that counts running time only.
 5. **Pull request**: the agent pushes `freeport/<issue>-<slug>` and writes a result file with title, body and questions. Freeport validates sizes, neutralises mentions and closing keywords for other issues, and opens the pull request or posts the questions.
@@ -418,7 +418,7 @@ Read access to issues and pull requests is left out too, so the token does not h
 
 - [ ] On a test repo: file an issue, wait out the window, label it. A pull request linked to the issue appears with no other action.
 - [ ] `go test ./internal/gate` has a case for each rule above, both accept and refuse, plus a fuzz test asserting that no input is accepted unless the owner's ID applied the label.
-- [ ] SEC-14 is demonstrated on GitHub: label applied by the bot, text edited after the label, title edited after the label, text edited inside the window, and a zero-width character in the body. Each removes the label and starts no VM. An HTML comment in an accepted issue does not appear in the stored prompt.
+- [ ] SEC-14 is demonstrated on GitHub: label applied by the bot, text edited after the label, title edited after the label, text edited inside the window, and a zero-width character in the body. Each removes the label and starts no VM. So does a Mermaid diagram, a formula or `<rp>` text. An HTML comment in an accepted issue does not appear in the stored prompt. These text cases also run nightly, in case GitHub changes how it draws a listed element.
 - [ ] Restarting `freeportd` during `provisioning` and `running` loses no task and creates no second pull request.
 - [ ] SEC-23's remaining cases pass in `make check`, and SEC-24 passes for a repo not marked as a test.
 - [ ] `freeportctl pause` stops new tasks. `freeportctl vm destroy --all` stops running ones.
@@ -429,16 +429,16 @@ Read access to issues and pull requests is left out too, so the token does not h
 
 **Work items**
 
-1. **Follow comments**, reviews and review comments on the issue and its pull request. Accept one only if the author is the owner's numeric ID **and** it has not been edited by anyone else (`lastEditedAt` is empty, or every entry in the edit history is the owner). An edited-by-another comment is ignored and reported, because it means something with write access is tampering. Use the rendered text here too, since an owner may quote someone else.
+1. **Follow comments**, reviews and review comments on the issue and its pull request. Accept one only if the author is the owner's numeric ID **and** it has not been edited by anyone else (`lastEditedAt` is empty, or every entry in the edit history is the owner). An edited-by-another comment is ignored and reported, because it means something with write access is tampering. The two text rules from M5 apply here too, since an owner may paste or quote someone else. Freeport says so when it does not pass a comment on.
 2. **Resume**: start the stopped VM, inject fresh credentials, and continue with `claude -p --resume <session>`. If the session or VM is gone, start fresh with the branch, the issue text and the owner's comments. If the stored text is gone too, the issue must pass the gate again.
-3. **Combine** comments that arrive close together into one prompt. When a comment goes into a prompt, Freeport adds a [reaction](https://docs.github.com/en/rest/reactions/reactions) to it. The mark lives on GitHub, so losing the database neither repeats nor drops a comment.
+3. **Combine** comments that arrive close together into one prompt. When a comment goes into a prompt, Freeport adds a reaction to it through [GraphQL](https://docs.github.com/en/graphql/reference/objects), since the REST API has none for reviews. The mark lives on GitHub, so losing the database neither repeats nor drops a comment. Later edits to a handled comment are not followed, and the status comment says to write a new one.
 4. **CI results**: when required checks fail, give the agent the failure a limited number of times, then wait for the owner. Logs are untrusted text and go only into the VM.
 5. **Status comment**: one per task, edited in place, with state, last activity, branch, and what is needed from the owner. A `freeport:needs-you` label makes waiting tasks searchable.
 6. **Clean up** when the pull request is merged or closed, or the issue is closed or unlabelled: destroy the VM and revoke its token. Stop idle VMs after a configurable time, and destroy them after a longer one.
 
 **Exit criteria**
 
-- [ ] An owner's review comment leads to a new commit on the same branch.
+- [ ] An owner's review comment, with a suggested change in it, leads to a new commit on the same branch.
 - [ ] SEC-15: comments from a second account, from the bot, and an owner's comment edited by another writer all cause no run.
 - [ ] A task whose VM was destroyed by hand continues correctly after the owner's next comment.
 - [ ] Closing the pull request leaves no VM, no lease, and a dead GitHub token.
@@ -455,14 +455,14 @@ Read access to issues and pull requests is left out too, so the token does not h
 
    | Setting | Closes |
    | --- | --- |
-   | Default branch: pull request required, one approval until D1 is settled, approvals dismissed when new commits are pushed, required checks with GitHub Actions as the source, no force push or deletion, squash only | Direct pushes, forged checks, and commits added [after the owner approved](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) |
+   | Default branch: pull request required, one approval until D1 is settled, approvals dismissed when new commits are pushed, required checks with GitHub Actions as the source, no force push or deletion, squash only. The only bypass is the owner's admin role, for pull requests only, because nobody can approve their own | Direct pushes, forged checks, and commits added [after the owner approved](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) |
    | `CODEOWNERS` naming the owner for `.github/`, `CODEOWNERS`, and release files, with code-owner review required and dismissal of reviews restricted | The merge path to workflow and release changes |
    | Tag ruleset on **every** tag, not just `v*`: only the owner and release automation may create, move or delete one | Tags and releases the owner did not make. A release on any tag can be marked as the latest. |
    | [Immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) on | Swapping the files of a published release. The agent can still edit its notes and choose which release is marked latest. |
-   | Branch ruleset on every branch except the default and `freeport/**`: only the owner and release automation may create, update or delete one. Add Drydock's App if supervised sessions work on the repo too. | Imitated release branches, and pushes to the real one or to a branch that deploys |
+   | Branch ruleset on every branch except the default and `freeport/**`: only the owner and release automation may create, update or delete one. | Imitated release branches, and pushes to the real one or to a branch that deploys |
    | Environment for publishing: default branch only, administrators cannot bypass, and the owner as required reviewer on public repos | Publishing from an agent's branch |
    | Actions: read-only default token, approval required for outside contributors | Fork pull requests |
-   | Frozen caller. Its only triggers are `pull_request`, `push` to the default branch, and `workflow_dispatch`. | With Contents write the agent can cause release, tag and `repository_dispatch` events |
+   | Two frozen callers: one triggered by `pull_request` and `push` to the default branch, and one for releases triggered only by `workflow_dispatch` | Publishing on a merge. With Contents write the agent can also cause release, tag and `repository_dispatch` events. |
 
 3. **`freeportctl repo check <repo>`** compares a repo with the settings above, since most of them fail silently. `freeportd` runs it daily with read-only access and **refuses new tasks** for a repo that has drifted or was never checked, unless config marks it as a test repo. That access cannot see everything: GitHub shows a ruleset's [bypass list only to someone who can edit it](https://docs.github.com/en/rest/repos/rules), and the Actions and immutable release settings need administration read. So `repo check --full` runs with the owner's own login, at onboarding and monthly.
 4. **Prebuilt dev container images** on the default branch. The job that builds must not hold push credentials. For private repos the VM would need a registry login: GitHub's registry [accepts only personal access tokens or a workflow token](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), and the design allows no other secrets in VMs. Do public repos first and let private ones build locally.
@@ -592,7 +592,7 @@ A test scans the database after a full run for known secret values and fails if 
 | SEC-11 | The GitHub token reaches one repo with listed permissions | Refused: reading another private repo in the installation, reading a private repo's issues, pushing a workflow file, editing a comment, adding a label, changing settings. It expires. | Live, Accept | M4 |
 | SEC-12 | The Claude token gives inference only and can be revoked | S7's rows and S4's procedure. In the VM, starting Remote Control fails and no connectors are listed. | Accept, drill | M4, M8 |
 | SEC-13 | No other secret is in the VM | Put marked values in Freeport's secrets, then search the VM's disk, memory-backed files, environment, process list and cloud-init data. Only the two expected tokens appear. | Accept | M4 |
-| SEC-14 | Only the owner's label starts work, on the text GitHub showed | Every rule in the M5 table, accept and refuse | Unit, fuzz, Live | M5 |
+| SEC-14 | Only the owner's label starts work, on text the issue page shows | Every rule in the M5 table, accept and refuse. Not covered: text the owner could see but misses, such as in a collapsed section, in tiny print or far along a code line, and reading the issue anywhere but its page on github.com. | Unit, fuzz, Live | M5 |
 | SEC-15 | Freeport passes on only the owner's words | Comments by others, by the bot, and owner comments edited by another writer start no run and appear in no prompt. Not covered: the agent fetching a public thread itself. | Unit, Live | M6 |
 | SEC-16 | The agent cannot change workflows | S6 row e, plus a pull request that changes `.github/` cannot be merged by the token | Live | M7 |
 | SEC-17 | The agent cannot skip the merge rules | Refused: pushing to the default branch, merging without required checks, merging protected paths, merging after a push to an approved pull request, forging a check (S6 row j), approving its own pull request, dismissing a review | Live | M7 |
@@ -668,10 +668,10 @@ It fails closed. Nothing on the agent side becomes more open.
 4. Run `freeportctl vm destroy --all`. SSH keys to the old agent VMs are gone, and rebuilding them is cheap.
 5. Run `freeportctl accept`, then unpause.
 
-With an empty database, Freeport rebuilds its tasks from the open issues of each repo in config:
+An issue with a go label but no record is handled the same way whether the database is empty or restored from an old backup:
 
-- A go label but no Freeport status comment: a new task, which must pass the gate.
-- A Freeport status comment or an open Freeport pull request: `waiting-for-owner`. No second run starts by itself. Owner comments without Freeport's reaction are then handled in a fresh VM, from the pushed branch. Work that was never pushed is lost.
+- No Freeport status comment: a new task, which must pass the gate.
+- A Freeport status comment, recognised by its author's ID and a fixed first line, or an open Freeport pull request: `waiting-for-owner`. No second run starts by itself. Owner comments without Freeport's reaction are then handled in a fresh VM, from the pushed branch. Work that was never pushed is lost.
 
 Back up `/etc/freeport/` without its secrets, and the database, daily. Do not take Proxmox backups of the Freeport VM unless they are encrypted, because the image contains every secret.
 
@@ -712,7 +712,7 @@ Items marked **Decided** are flagged concerns. The plan does not change them wit
 | 14 | **Prebuilt images conflict with "no other secrets"** for private repos, which need a registry login. | Public repos only at first: M7 |
 | 15 | **Private repos** get weaker protection than public ones unless on a paid plan, and never get required reviewers on environments below Enterprise. | Checked at onboarding: S5, M7 |
 | 16 | **No network means no time sync or package updates** in agent VMs, and the design mentions neither. | PTP clock and template refresh: S1, Operations |
-| 17 | **The owner's reading is not what the API returns.** Issue text can hold instructions that GitHub does not display. | Rendered text only, invisible characters refused: M5 |
+| 17 | **The owner's reading is not what the API returns.** Issue text can hold instructions that GitHub does not display. | Plain formatting only, invisible characters refused: M5. What the owner overlooks stays open (SEC-14). |
 
 ## Unverified claims
 
