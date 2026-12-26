@@ -17,17 +17,17 @@ This plan turns the [high-level design](high-level-design.md) into ordered miles
 
 | | Milestone | Size | Depends on | Ends when |
 | --- | --- | --- | --- | --- |
-| M0 | Hand-run spikes | L | Nothing | Seven spike notes are committed and their go/no-go results are known |
+| M0 | Hand-run spikes | L | D3 for one repo | Seven spike notes are committed and their go/no-go results are known |
 | M1 | Repository foundation | M | Plan approval for the dev container, repo rules and CI. M0 for the first Go code | The dev container, CI, repo rules and copied packages are in place |
 | M2 | Freeport VM and egress proxy | M | M1, S1, S2 | An agent-side client can reach allowlisted hosts and nothing else |
-| M3 | Proxmox client and VM lifecycle | L | M1, S1 | A VM can be created, isolated, checked and destroyed by one command |
-| M4 | Workspace bring-up and credentials | L | M2, M3, S2, S4, S7 | Claude Code completes a prompt inside a repo's dev container on an agent VM |
-| M5 | Task gate and first pull request | L | M4, S6 | A labelled issue becomes a pull request, and every refusal case refuses |
+| M3 | Proxmox client and VM lifecycle | L | M1, S1. M2 for its on-host checks | A VM can be created, isolated, checked and destroyed by one command |
+| M4 | Workspace bring-up and credentials | L | M2, M3, S2, S4, S7, D5, D9 | Claude Code completes a prompt inside a repo's dev container on an agent VM |
+| M5 | Task gate and first pull request | L | M4, S6, D2, D4, D6 | A labelled issue becomes a pull request, and every refusal case refuses |
 | M6 | Steering loop | M | M5 | An owner's comment changes an open pull request |
-| M7 | Repo onboarding, merging and releasing | M | S5, S6, D1, D3. Independent of M2 to M6 until its last item | One repo has the full rule set, checked by a command |
+| M7 | Repo onboarding, merging and releasing | M | S5, S6 and D3 for the scripts. M5 for the check. D1 for unattended merging | One repo has the full rule set, checked by a command |
 | M8 | Operations drills and pilot | M | M6, M7 | Every runbook has been executed once and a pilot repo has run on real issues |
 
-M2 and M3 can be built in either order or together. M7 can run alongside M2 to M6.
+M2 and M3 can be built in either order or together. The first two items of M7 can run alongside M2 to M5.
 
 ## Decisions needed
 
@@ -35,23 +35,24 @@ These belong to the owner. The plan gives a recommendation and shows what can pr
 
 | ID | Decision | Needed by | Recommendation and reason | What proceeds without it |
 | --- | --- | --- | --- | --- |
-| D1 | **Merge gating** (Open) | M7, last item | Let GitHub enforce it, not Freeport. Use a ruleset with required checks, no general approval, and code-owner review on protected paths. Anything Freeport itself decides can be skipped, because the agent's token can [merge a pull request with Contents write alone](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). Depends on S6 confirming that code-owner review is enforced with zero required approvals. | Everything through M6, and all of M7 except turning the general approval off. Until then every merge needs the owner's approval. |
+| D1 | **Merge gating** (Open) | M7, last item | Let GitHub enforce it, not Freeport. Use a ruleset with required checks, no general approval, and code-owner review on protected paths, where a new push cancels the approval. Anything Freeport itself decides can be skipped, because the agent's token can [merge a pull request with Contents write alone](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). Depends on S6 row g. | Everything except M7's last item. Until then every merge needs the owner's approval of the commit being merged. |
 | D2 | **VM lifetime** (Open) | M5 | One VM per task, where a task lasts from the label until its pull request is merged or closed. Stop the VM while it waits for the owner. A compromise or a broken environment then ends with the task, and there is no cleaning step to get wrong. S2 measures the cost, which is a cold bring-up per task. If that turns out to be unbearable, choose per repo. | M1 to M4. The lifecycle code takes a VM key and does not care whether it names a repo or a task. |
 | D3 | **What agent repos publish** | S5 for the first repo, M7 for the rest | Start with a repo that publishes one artifact type to one destination. The answer decides how strict D1 must be. | Everything except the publish job. |
 | D4 | **Task flow details** | M5 (label, window), M6 (progress, reviews) | Label `freeport:go`. Window of 10 minutes, as the design says. One status comment that Freeport edits in place. Review comments follow the same owner-only rule as other comments. | M1 to M4. The label and window are config values. |
-| D5 | **Claude token procedure** | M4 | One token per repo if S4 shows tokens can be revoked one at a time, otherwise one for all of Freeport. One per VM is not practical, because minting a token needs a browser sign-in. Fallbacks are in [S4](#s4-revoke-a-claude-token). | M1 to M3. |
+| D5 | **Claude token procedure** | M4 | One token per repo if S4 shows tokens can be revoked one at a time, otherwise one for all of Freeport. One per VM is not practical, because minting a token needs a browser sign-in. Let repos share one if monthly rotation becomes a burden. Fallbacks are in [S4](#s4-revoke-a-claude-token). | M1 to M3. |
 | D6 | **Token reach** | First run on text you did not write (M5) | Do not put a setup token from the account Drydock uses into a VM running untrusted text until S7 passes. | M1 to M4, using trusted repos and prompts. |
 | D7 | **Scope split** with Drydock's untrusted tier | Before M8 | Repos nobody reviews go to Freeport. Drydock keeps the narrower tokens and the branch ruleset for its own repos. Build an egress proxy once, here. | Everything. It changes no work item here. |
 | D8 | **Template build and refresh** | M3 | A script in this repo that the owner runs on the Proxmox host. It starts from a distribution cloud image and produces a numbered template. Freeport's API token cannot modify templates. | S1 uses the first version of the script. |
 | D9 | **Does the agent's GitHub token get Pull requests write?** | M4 | No. The agent pushes a branch, and Freeport opens the pull request and posts comments for it. Reason in [M4](#agent-github-token). This narrows a Proposed item and changes who performs step 4 of the [task flow](high-level-design.md#task-flow-issues-and-pull-requests), not what the owner sees. | M1 to M3. The permission set is one map in config. |
-| D10 | **VS Code attached to an untrusted VM** | S3 | Use SSH and `tmux` for agent VMs. Attach VS Code only to a separate VM that no agent has run in. Reason in [S3](#s3-attach-vs-code-through-the-jump-host). | Everything. |
+| D10 | **VS Code on agent repos** | First manual change in an agent repo | Do not attach it to anything built from an agent repo, even in a fresh VM. Use SSH, `tmux` and a terminal editor. The repo itself can carry the attack ([S3](#s3-attach-vs-code-through-the-jump-host)). If the owner wants VS Code anyway, it is an accepted risk with the conditions in S3. | Everything. |
 | D11 | **Docker-in-Docker in Freeport's own dev container** | M1, first item | No. Reason in [W1.1](#w11-dev-container-for-this-repo). | Everything. |
+| D12 | **What starts a publish.** Changes a detail of a Decided item | S5 | The owner runs the release workflow by hand, after merging the release pull request. The design uses the release event, which [the agent's own token can produce](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). To keep the event, limit it to public repos, make the owner a required reviewer, turn on immutable releases (files must then be attached before the event), and have the workflow accept only the commit described in [S5](#s5-workflows-repo-and-one-frozen-caller). | Everything except the publish job. S5 tries the recommendation on a throwaway repo. |
 
 **Proposed items.** The plan builds on all six. S1 and S2 are what confirm the isolation boundary, substrate and egress items. GitHub authentication and "no other secrets" are confirmed in M4. The rule that Freeport's own repo is supervised takes effect in M1. If a spike contradicts one of them, stop and take it to the owner.
 
 ## M0: hand-run spikes
 
-**Goal.** Find out whether the design's assumptions hold before writing code. Size L. No dependencies.
+**Goal.** Find out whether the design's assumptions hold before writing code. Size L. S5 needs D3's answer for one repo. Nothing else is needed.
 
 S1 to S5 are the [design's next steps](high-level-design.md#open-questions-and-next-steps), in its order. S6 and S7 are additions and can run at any time. S2 needs S1, and S3 needs S2.
 
@@ -69,15 +70,15 @@ Write each result to `docs/design/spikes/NN-<name>.md` with the date, versions, 
 
 1. Create a VLAN-aware bridge on the Proxmox host with no ports and no address. Disable IPv6 on the bridge interface.
 2. Before enabling the firewall at datacenter level, add your workstation to the `management` IP set. [Enabling it blocks traffic to the host by default](https://pve.proxmox.com/pve-docs/chapter-pve-firewall.html), so keep a console open.
-3. Write `template/build.sh` (D8): distribution cloud image, Docker, devcontainer CLI, no guest agent. The template's network card gets `firewall=1`, `link_down=1`, and a **quarantine tag** that no other VM uses. Put the firewall rules on the template: outbound, allow only the proxy port and drop the rest; inbound, allow only SSH. [A clone copies the template's firewall file](https://github.com/proxmox/pve-firewall/blob/master/src/PVE/Firewall/Helpers.pm).
-4. Create a pool for agent VMs, a role, a user and a privilege-separated token. Grant only what the table shows.
+3. Write `template/build.sh` (D8): distribution cloud image, Docker, devcontainer CLI, no guest agent. The script puts the template in its own pool. The template's network card gets `firewall=1`, `link_down=1`, and a **quarantine tag** that no other VM uses. Put the firewall rules on the template: outbound, allow only the proxy port and drop the rest; inbound, allow only SSH. [A clone copies the template's firewall file](https://github.com/proxmox/pve-firewall/blob/master/src/PVE/Firewall/Helpers.pm).
+4. Create a pool for templates, a pool for agent VMs, a role for each, a user and a privilege-separated token. Grant only what the table shows.
 5. Create a small temporary VM with one card on the agent bridge as a trunk, and VLAN subinterfaces inside it. This stands in for the Freeport VM.
 6. Using only the token, clone twice, set each clone's tag, address and SSH key, read the config back, then start them.
 7. Run the checks under **Pass** by hand.
 
 | Path | Privileges | Why this narrow |
 | --- | --- | --- |
-| `/vms/<template>` | `VM.Clone`, `VM.Audit` | If the template sits in the pool, a pool-wide `VM.Allocate` [lets the token delete it](https://pve.proxmox.com/pve-docs/api-viewer/index.html) |
+| `/pool/<templates>` | `VM.Clone`, `VM.Audit` | In the agents' pool, `VM.Allocate` would [let the token delete the template](https://pve.proxmox.com/pve-docs/api-viewer/index.html). A pool also covers later templates without new grants. |
 | `/pool/<agents>` | `VM.Allocate`, `VM.Audit`, `VM.PowerMgmt`, `VM.Config.*` as needed for Cloudinit, Network, CPU, Memory, Disk, Options | Agent VMs only |
 | `/storage/<agent storage>` | `Datastore.AllocateSpace` | |
 | `/sdn/zones/localnetwork/<bridge>/<tag>` for each tag, including quarantine | `SDN.Use` | [Proxmox checks the tag path for a tagged card and the bridge path for an untagged one](https://github.com/proxmox/pve-guest-common/blob/master/src/PVE/GuestHelpers.pm). Never grant it on the bridge itself or any LAN bridge. |
@@ -138,11 +139,11 @@ The untagged case matters. On a VLAN-aware bridge, [a card with no tag joins eve
 
 **Record:** the SSH config that worked, which hosts [VS Code Server and extensions need](https://code.visualstudio.com/docs/setup/network) or whether [`remote.SSH.localServerDownload`](https://code.visualstudio.com/docs/remote/ssh) avoids them, and whether forwarding is really off (`ssh-add -l` and a `git push` in the container both fail).
 
-**Known concern.** Drydock has already measured that [code in an attached container can run commands on the laptop](https://github.com/krelinga/drydock/blob/main/docs/design/spikes/05-vscode-extension-host.md) (row 5). The laptop is on the LAN and holds the owner's logins, so attaching VS Code to a VM an attacker may control defeats the isolation. That is D10.
+**Known concern.** Drydock has already measured that [code in an attached container can run commands on the laptop](https://github.com/krelinga/drydock/blob/main/docs/design/spikes/05-vscode-extension-host.md) (row 5). The laptop is on the LAN and holds the owner's logins. Agents write the repo's `devcontainer.json`, extension list and code, so a fresh VM is no safer: the design says [isolation follows the repo](high-level-design.md#threat-model). That is D10. Accepting the risk should mean attaching only from a laptop profile that holds nothing else, or only at a commit the owner has read in full.
 
 **Pass:** the connection works without adding hosts to agent VMs' allowlist.
 
-**If it fails, or D10 is accepted:** `ssh -J` with `tmux` and `devcontainer exec` is the manual path. Nothing in M1 to M8 depends on VS Code.
+**If it fails, or the D10 recommendation is accepted:** `ssh -J` with `tmux` and `devcontainer exec` is the manual path. Nothing in M1 to M8 depends on VS Code.
 
 ### S4: revoke a Claude token
 
@@ -167,14 +168,18 @@ This is the go/no-go for the design's token handling. [`claude setup-token`](htt
 
 **Settle and record**
 
-- **Trigger for publishing.** The design has the publish job read the release event. Releases created with a workflow's `GITHUB_TOKEN` [do not start another workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Try this first: release-please leaves a *draft* release, and the owner publishes it by hand. That starts the publish workflow, and publishing becomes the human gate. Check that release-please copes with a draft that waits. Its `force-tag-creation` option may be needed for that, but then release-please creates the tag itself, and the tag rule in M7 must allow it.
+- **What starts a publish (D12).** The release event is not a gate. `contents: write` can [publish, edit, delete and recreate releases](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), and a tag rule protects tags, not releases. Build this instead:
+  1. On each push to the default branch, release-please only keeps its pull request up to date, using [`skip-github-release`](https://github.com/googleapis/release-please-action).
+  2. The owner approves and merges that pull request. The files it changes are protected paths.
+  3. The owner runs the release workflow by hand on the default branch. Starting it needs Actions write, which the agent's token does not have. The workflow builds the commit that last changed the protected version file, takes the version from that file, publishes, and only then creates the tag and the GitHub release. It compares the release's files with what it built, because the agent can edit a draft.
+- **Which identity release automation uses.** Try the workflow's `GITHUB_TOKEN` first. The owner must then [approve the CI run of each release pull request](https://docs.github.com/en/actions/concepts/security/github_token), and the token must be able to bypass M7's branch and tag rules, which is **unverified** on a personal repo. If that does not work, use a small release App with its key in a second environment, limited to the default branch.
 - **Environment secrets.** They must be named on the job in the called workflow, and the [caller must still pass them](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows). Mark them `required: true`, or a mistake gives an empty value silently.
 - **Reference used by callers.** A commit SHA is safest but needs an edit in every frozen caller for each change. The design wants one review to cover every repo, so use a `v1` tag that only the owner can move. Pin third-party actions inside by SHA.
 - **Plan limits.** On private repos, [protected branches and code owners](https://docs.github.com/en/get-started/learning-about-github/githubs-plans) and [environment secrets](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) need a paid plan, and required reviewers on environments are not available below Enterprise.
 
-**Pass:** a release publishes; the build job's log shows a read-only token and no secrets; a job that runs repo code and asks for the environment is refused, because its ref is not a release tag.
+**Pass:** a release publishes; the build job's log shows a read-only token and no secrets; a job on any branch but the default one that asks for the environment is refused; nothing the agent's token does to tags or releases starts a publish.
 
-**If it fails:** if environment secrets do not reach the called workflow, move the publish job into the frozen caller. If the draft approach fails, release-please needs its own App token, stored in the release environment.
+**If it fails:** if environment secrets do not reach the called workflow, move the publish job into the frozen caller. If release-please cannot be split this way, replace its release step with a short script in the workflows repo.
 
 ### S6: GitHub gate probe
 
@@ -188,19 +193,23 @@ This is the go/no-go for the design's token handling. [`claude setup-token`](htt
 | d | Apply the go label with the App | The event names the bot as actor |
 | e | Change a file under `.github/workflows/`: by push, by the Contents API, by renaming, by deleting, and by merging a fork's pull request that changes one | Refused. The last is **unverified**. |
 | f | Merge the default branch into an agent branch when the default branch has newer workflow files | Must **succeed**, or agents cannot resolve conflicts. **Unverified**. |
-| g | Zero required approvals with code-owner review on: merge a change to a protected path, then a change to an unprotected one | First refused, second allowed. **Unverified**. |
-| h | Create tag `v9.9.9`, create a release with a new tag, and publish an existing draft release | All refused by the tag ruleset. The last two are **unverified**. |
+| g | With zero required approvals, code-owner review on, and stale approvals dismissed: (1) merge a change to a protected path; (2) have the owner approve one, push another commit, then merge; (3) the same, with the owner approving from a page opened before the push; (4) merge an unprotected change | 1 to 3 refused, 4 allowed. **Unverified** with zero approvals. |
+| h | Create tags `v9.9.9` and `latest`, create a release with a new tag, and publish a draft whose tag does not exist yet | All refused by the tag ruleset. The last two are **unverified**. |
 | i | Imitate a release pull request: matching branch name, title and body, with and without the `autorelease: pending` label | No release without the label. From [release-please's source](https://github.com/googleapis/release-please/blob/main/src/manifest.ts), it looks for merged pull requests with that label and does not check the author. |
-| j | Report a passing commit status with the name of a required check | Not accepted, because the rule [names GitHub Actions as the source](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) |
+| j | Report a passing commit status with the name of a required check, using a credential that has `statuses: write`, such as the owner's login | Recorded but not counted, because the rule [names GitHub Actions as the source](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) |
+| k | Publish a draft whose tag exists, delete a release and recreate it on the same tag, change a draft's target commit, and replace a file on a published release | The first three probably **succeed**, and must start no workflow. The last is refused once [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) are on. |
+| l | Start the release workflow, and push to an existing branch outside `freeport/**`, including release-please's | Refused |
 
 **If it fails**
 
 | Failure | Change |
 | --- | --- |
-| g | D1 needs another mechanism. Use a required check in the frozen caller that compares changed paths with a list in the workflows repo and runs no repo code. |
+| g, part 1 | D1 needs another mechanism. Use a required check in the frozen caller that compares changed paths with a list in the workflows repo and runs no repo code. |
+| g, part 2 or 3 | Require one approval on everything plus approval of the last push, as Drydock does, and keep D1 closed. |
 | e | The `.github/` code-owner rule becomes the only protection. It is in the plan either way. |
 | f | Freeport performs that merge itself with a separate short-lived token, or the owner does it. |
-| h | The publish environment must not trust tags. Require an owner-applied signal instead, such as a manual `workflow_dispatch`. |
+| h or k | Treat tags and releases as written by the agent, and tell anyone who installs from them. Publishing itself does not depend on them. |
+| l | Stop. The release gate in D12 does not hold. |
 
 ### S7: token reach
 
@@ -295,7 +304,7 @@ The design does not mention `pty` or `redact`, but both are needed. The GitHub c
 **Work items**
 
 1. **`deploy/install.sh`** turns a clean VM into the Freeport VM and can be run again safely. It creates the users, directories, systemd units, VLAN subinterfaces and `nftables` rules in [Component breakdown](#component-breakdown). The owner adds the trunk card in Proxmox, so Freeport's API token never has rights over the Freeport VM. All subinterfaces are created at install, so the control plane needs no network privileges.
-2. **`nftables` rules, default drop.** No forwarding. From an agent VLAN, accept only the proxy port, and only from that VLAN's own address. Outbound to agent VLANs, allow only SSH, and only from the control plane and jump users. For the proxy's user, block new connections to all private, link-local and carrier-grade NAT ranges in both IP versions, except DNS to the configured resolver.
+2. **`nftables` rules, default drop.** No forwarding. From an agent VLAN, accept only the proxy port, and only from that VLAN's own address. Outbound to agent VLANs, allow only SSH, and only from the control plane and jump users. For the proxy's user, block all IPv6, because LAN hosts may have public IPv6 addresses that no private-range rule catches. Also block new IPv4 connections to private, link-local and carrier-grade NAT ranges, except DNS to the configured resolver.
 3. **`cmd/freeport-proxy`**, wrapping Smokescreen v1 as a library:
    - The role comes from the source address, which `nftables` ties to one VLAN. No role means deny.
    - Allow port 443 only, except hosts explicitly listed for port 80. Smokescreen has no such setting, so do it in its `PostDecisionRequestHandler`.
@@ -357,11 +366,13 @@ The design does not mention `pty` or `redact`, but both are needed. The GitHub c
 
 ### Agent GitHub token
 
-Permissions for the token in the VM: `contents: write`, `metadata: read`, `issues: read`, `pull_requests: read`, `actions: read`, `checks: read`. Never `workflows`, `administration`, `statuses`, `deployments`, `secrets` or `environments`.
+Permissions for the token in the VM: `contents: write`, `metadata: read`, `actions: read`, `checks: read`. Never `workflows`, `actions: write`, `administration`, `statuses`, `deployments`, `secrets` or `environments`.
 
-Freeport mints separate tokens for its own use, with `issues: write`, `pull_requests: write` and, for the checks in M7, `rulesets: read`. They stay on the Freeport VM.
+Freeport mints a separate token for each of its own jobs, and they stay on the Freeport VM: tasks (`issues: write`, `pull_requests: write`, `contents: read`), the M7 check (`rulesets: read`, `actions: read`, `contents: read`), and unattended merges (`contents: write`).
 
 The reason for withholding Pull requests write (D9): it lets the holder edit the owner's comments, add labels, dismiss reviews and imitate a release pull request. The design's rule "follow comments from the owner only" depends on nobody else being able to write those comments. The cost is that Freeport must open pull requests and post replies from a result file the agent writes. If the owner decides to grant it, the edit checks in M5 and M6 still apply, and S6 row i must be closed by D1.
+
+Read access to issues and pull requests is left out too, so the token does not hand the agent strangers' comments. On public repos anyone can read those without a token, so the agent's instructions also tell it not to fetch threads.
 
 `contents: write` is still broad. It allows [merging, creating releases, and creating tags](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), so the rulesets in M7 are required, not optional.
 
@@ -369,7 +380,7 @@ The reason for withholding Pull requests write (D9): it lets the holder edit the
 
 - [ ] `freeportctl smoke <repo>` creates a VM, brings up the dev container, runs a fixed prompt, checks for the expected commit, destroys the VM, and exits 0. It passes for all three S2 configurations.
 - [ ] A session longer than one hour can still push, which proves refresh works.
-- [ ] SEC-11, 12, 13, 21 and 22 pass in `freeportctl accept`.
+- [ ] SEC-11, 12, 13, 21 and 22 pass in `freeportctl accept`, and SEC-23's SSH cases pass in `make check`.
 - [ ] SEC-20: asking for a token for Freeport's own repo or the workflows repo fails. With a throwaway repo listed as protected in config and present in the installation, `freeportd` refuses to start.
 - [ ] After destroy, the GitHub token taken from the VM gets a 401.
 - [ ] Rotation: `freeportctl claude-token set` reads a new token from standard input, running VMs pick it up at their next Claude Code start, and the old one is revoked using S4's procedure.
@@ -389,23 +400,27 @@ The reason for withholding Pull requests write (D9): it lets the holder edit the
    | Who labelled | The most recent `LabeledEvent` for the label has the owner's numeric ID as actor. Logins can change. |
    | No edit after the label | Body `lastEditedAt` and every `RenamedTitleEvent` are earlier than the label. Equal timestamps refuse. |
    | No edit shortly before | The same times are at least the window older than the label. Creating the issue does not count as an edit. |
-   | One read | Text and timestamps come from the same query. That text, stored with its hash, is what becomes the prompt. |
+   | Rendered text only | The prompt is GitHub's rendered text ([`bodyText`](https://docs.github.com/en/graphql/reference/objects)), never the raw Markdown. The raw text can hold [HTML comments](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#hiding-content-with-comments) and unused link definitions that the page does not show. Link targets and images are lost too, so write addresses out. |
+   | No invisible characters | Refuse a title or body with control, format or tag characters, except inside ordinary emoji. Rendering keeps these. |
+   | One read | Text and timestamps come from the same query. That text is stored with its hash. |
    | Checked again | Repeat just before Claude Code starts, since VM bring-up takes a while. Any difference refuses. |
    | Earlier comments | Only the owner's own unedited comments are included. Everyone else's are left out. |
    | Clock | GitHub's timestamps only, never the local clock. |
 
    A refusal removes the label and posts a comment saying which rule failed.
-3. **`internal/tasks`**: poller and state machine: `queued`, `provisioning`, `running`, `waiting-for-owner`, `done`, `failed`, `refused`. Every transition is stored before its side effect, and side effects can be repeated safely.
-4. **`internal/claude`**: build the command, parse `stream-json`, and map results. Run it as a systemd unit inside the VM so that a dropped SSH connection or a Freeport restart does not kill it. Set `CLAUDE_CODE_RETRY_WATCHDOG=1` so [usage limits wait instead of failing](https://code.claude.com/docs/en/env-vars), plus a maximum turn count and a wall-clock limit.
+3. **`internal/tasks`**: poller and state machine: `queued`, `provisioning`, `running`, `waiting-for-owner`, `waiting-for-usage`, `done`, `failed`, `refused`. Every transition is stored before its side effect, and side effects can be repeated safely.
+4. **`internal/claude`**: build the command, parse `stream-json`, and map results. Run it as a systemd unit inside the VM so that a dropped SSH connection or a Freeport restart does not kill it. Set `CLAUDE_CODE_RETRY_WATCHDOG=1` with a short [`CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS`](https://code.claude.com/docs/en/errors) (Claude Code 2.1.301 or later). When a usage limit lasts longer than that, the run ends, and Freeport stops the VM, marks the task `waiting-for-usage`, and resumes it after the reset. Set a maximum turn count, and a time limit that counts running time only.
 5. **Pull request**: the agent pushes `freeport/<issue>-<slug>` and writes a result file with title, body and questions. Freeport validates sizes, neutralises mentions and closing keywords for other issues, and opens the pull request or posts the questions.
 6. **Limits**: maximum VMs at once, maximum tasks per repo, and a kill switch, `freeportctl pause`.
+7. **Repo list.** `freeportd` works only on repos named in config. Until M7's check exists, it accepts only those marked `test: true`, which means a throwaway repo. The rules in M7 are what limit the agent's token, so an unchecked repo is unprotected.
 
 **Exit criteria**
 
 - [ ] On a test repo: file an issue, wait out the window, label it. A pull request linked to the issue appears with no other action.
 - [ ] `go test ./internal/gate` has a case for each rule above, both accept and refuse, plus a fuzz test asserting that no input is accepted unless the owner's ID applied the label.
-- [ ] SEC-14 is demonstrated on GitHub: label applied by the bot, text edited after the label, title edited after the label, text edited inside the window. Each removes the label and starts no VM.
+- [ ] SEC-14 is demonstrated on GitHub: label applied by the bot, text edited after the label, title edited after the label, text edited inside the window, and a zero-width character in the body. Each removes the label and starts no VM. An HTML comment in an accepted issue does not appear in the stored prompt.
 - [ ] Restarting `freeportd` during `provisioning` and `running` loses no task and creates no second pull request.
+- [ ] SEC-23's remaining cases pass in `make check`, and SEC-24 passes for a repo not marked as a test.
 - [ ] `freeportctl pause` stops new tasks. `freeportctl vm destroy --all` stops running ones.
 
 ## M6: steering loop
@@ -414,9 +429,9 @@ The reason for withholding Pull requests write (D9): it lets the holder edit the
 
 **Work items**
 
-1. **Follow comments**, reviews and review comments on the issue and its pull request. Accept one only if the author is the owner's numeric ID **and** it has not been edited by anyone else (`lastEditedAt` is empty, or every entry in the edit history is the owner). An edited-by-another comment is ignored and reported, because it means something with write access is tampering.
-2. **Resume**: start the stopped VM, inject fresh credentials, and continue with `claude -p --resume <session>`. If the session or VM is gone, start fresh with the branch, the stored issue text and the owner's comments.
-3. **Combine** comments that arrive close together into one prompt. Record the ID and edit time of each comment handled, so nothing is handled twice.
+1. **Follow comments**, reviews and review comments on the issue and its pull request. Accept one only if the author is the owner's numeric ID **and** it has not been edited by anyone else (`lastEditedAt` is empty, or every entry in the edit history is the owner). An edited-by-another comment is ignored and reported, because it means something with write access is tampering. Use the rendered text here too, since an owner may quote someone else.
+2. **Resume**: start the stopped VM, inject fresh credentials, and continue with `claude -p --resume <session>`. If the session or VM is gone, start fresh with the branch, the issue text and the owner's comments. If the stored text is gone too, the issue must pass the gate again.
+3. **Combine** comments that arrive close together into one prompt. When a comment goes into a prompt, Freeport adds a [reaction](https://docs.github.com/en/rest/reactions/reactions) to it. The mark lives on GitHub, so losing the database neither repeats nor drops a comment.
 4. **CI results**: when required checks fail, give the agent the failure a limited number of times, then wait for the owner. Logs are untrusted text and go only into the VM.
 5. **Status comment**: one per task, edited in place, with state, last activity, branch, and what is needed from the owner. A `freeport:needs-you` label makes waiting tasks searchable.
 6. **Clean up** when the pull request is merged or closed, or the issue is closed or unlabelled: destroy the VM and revoke its token. Stop idle VMs after a configurable time, and destroy them after a longer one.
@@ -427,11 +442,11 @@ The reason for withholding Pull requests write (D9): it lets the holder edit the
 - [ ] SEC-15: comments from a second account, from the bot, and an owner's comment edited by another writer all cause no run.
 - [ ] A task whose VM was destroyed by hand continues correctly after the owner's next comment.
 - [ ] Closing the pull request leaves no VM, no lease, and a dead GitHub token.
-- [ ] A usage limit shows in the status comment as waiting, not failed.
+- [ ] During a usage limit the status comment says waiting, not failed, and the VM is stopped.
 
 ## M7: repo onboarding, merging and releasing
 
-**Goal.** A repeatable way to add an agent repo so that its rules hold against its own agent. Size M. Depends on S5, S6 and D3. Item 5 needs D1. Freeport's App has no administration rights, so the owner runs the setup with their own login.
+**Goal.** A repeatable way to add an agent repo so that its rules hold against its own agent. Size M. Items 1 and 2 depend on S5, S6 and D3 and need no Go code. Items 3 to 5 also need M5, and item 5 needs D1. Freeport's App has no administration rights, so the owner runs the setup with their own login.
 
 **Work items**
 
@@ -440,24 +455,25 @@ The reason for withholding Pull requests write (D9): it lets the holder edit the
 
    | Setting | Closes |
    | --- | --- |
-   | Default branch: pull request required, no force push or deletion, required checks with GitHub Actions as the source, squash only | Direct pushes and forged checks |
+   | Default branch: pull request required, one approval until D1 is settled, approvals dismissed when new commits are pushed, required checks with GitHub Actions as the source, no force push or deletion, squash only | Direct pushes, forged checks, and commits added [after the owner approved](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) |
    | `CODEOWNERS` naming the owner for `.github/`, `CODEOWNERS`, and release files, with code-owner review required and dismissal of reviews restricted | The merge path to workflow and release changes |
-   | Tag ruleset: only the owner may create, move or delete `v*` tags | Releasing without the owner. [The agent's token can otherwise create tags and releases](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). |
-   | Branch ruleset: only the owner and release automation may create branches outside `freeport/**` | Imitated release branches. **Unverified** whether GitHub Actions can be given a bypass on a personal repo. If not, exempt release-please's branch name. |
-   | Environment for publishing: `v*` tags only, administrators cannot bypass, and the owner as required reviewer on public repos | Publishing from any other ref |
+   | Tag ruleset on **every** tag, not just `v*`: only the owner and release automation may create, move or delete one | Tags and releases the owner did not make. A release on any tag can be marked as the latest. |
+   | [Immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) on | Swapping the files of a published release. The agent can still edit its notes and choose which release is marked latest. |
+   | Branch ruleset on every branch except the default and `freeport/**`: only the owner and release automation may create, update or delete one. Add Drydock's App if supervised sessions work on the repo too. | Imitated release branches, and pushes to the real one or to a branch that deploys |
+   | Environment for publishing: default branch only, administrators cannot bypass, and the owner as required reviewer on public repos | Publishing from an agent's branch |
    | Actions: read-only default token, approval required for outside contributors | Fork pull requests |
-   | Frozen caller. Its triggers must not include `repository_dispatch`, `pull_request_target` or `workflow_run`. | The agent can send `repository_dispatch` with Contents write |
+   | Frozen caller. Its only triggers are `pull_request`, `push` to the default branch, and `workflow_dispatch`. | With Contents write the agent can cause release, tag and `repository_dispatch` events |
 
-3. **`freeportctl repo check <repo>`** compares a repo with the settings above, since most of them fail silently. `freeportd` runs it daily with read-only access and **refuses new tasks** for a repo that has drifted. That access cannot see everything: GitHub shows a ruleset's [bypass list only to someone who can edit it](https://docs.github.com/en/rest/repos/rules), and the Actions settings need administration read. So `repo check --full` runs with the owner's own login, at onboarding and monthly.
+3. **`freeportctl repo check <repo>`** compares a repo with the settings above, since most of them fail silently. `freeportd` runs it daily with read-only access and **refuses new tasks** for a repo that has drifted or was never checked, unless config marks it as a test repo. That access cannot see everything: GitHub shows a ruleset's [bypass list only to someone who can edit it](https://docs.github.com/en/rest/repos/rules), and the Actions and immutable release settings need administration read. So `repo check --full` runs with the owner's own login, at onboarding and monthly.
 4. **Prebuilt dev container images** on the default branch. The job that builds must not hold push credentials. For private repos the VM would need a registry login: GitHub's registry [accepts only personal access tokens or a workflow token](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry), and the design allows no other secrets in VMs. Do public repos first and let private ones build locally.
-5. **Apply D1.** If the recommendation is accepted, set general approvals to zero and turn on [auto-merge](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request). Suggested protected paths beyond item 2: dependency lock files, `.devcontainer/`, and anything that is deployed without a release. Passing CI does not make a change safe, because the agent controls what `make ci` does.
+5. **Unattended merging (D1).** If the recommendation is accepted, set general approvals to zero and `merge: auto` for the repo. Freeport then merges its own pull requests once the required checks pass, naming [the commit it checked](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) so that a later push is not merged with it. GitHub still applies the rules, and a refusal leaves the pull request waiting for the owner. Leave the repo's own auto-merge setting off. Suggested protected paths beyond item 2: dependency lock files, `.devcontainer/`, and anything that is deployed without a release. Passing CI does not make a change safe, because the agent controls what `make ci` does. The agent can also merge anyone's pull request that meets the rules, so workflow runs from outside contributors must keep needing approval.
 
 **Exit criteria**
 
-- [ ] `freeportctl repo check --full` passes on a repo onboarded only with the scripts, and fails after each setting is changed by hand, one at a time. The daily check catches all of them except bypass lists and Actions settings.
-- [ ] SEC-16 to SEC-19 pass as a script that uses a real agent token against that repo.
-- [ ] A release publishes only after the owner's action, and the publish job's log shows no checkout step.
-- [ ] A change to a protected path cannot merge without the owner. If D1 is accepted, a change to an unprotected path merges with nobody involved.
+- [ ] `freeportctl repo check --full` passes on a repo onboarded only with the scripts, and fails after each setting is changed by hand, one at a time. The daily check catches all of them except bypass lists, Actions settings and immutable releases.
+- [ ] SEC-16 to SEC-19 pass as a script that uses a real agent token against that repo. SEC-24 passes with a setting removed.
+- [ ] A release publishes only after the owner runs the workflow, and the publish job's log shows no checkout step.
+- [ ] A change to a protected path cannot merge until the owner has approved its latest commit. If D1 is accepted, a change to an unprotected path merges with nobody involved.
 
 ## M8: operations drills and pilot
 
@@ -476,7 +492,7 @@ The reason for withholding Pull requests write (D9): it lets the holder edit the
 - [ ] **Leak drill:** treat the Claude token, one GitHub token, the App key and the Proxmox token as leaked, one after another. Revoke and replace each with the runbook, and confirm the old value is refused.
 - [ ] **Upgrade drill:** upgrade and roll back one release of Freeport, one template, and one Claude Code version.
 - [ ] **Outage drill:** stop the Freeport VM while a task runs. Behaviour matches [When the Freeport VM is down](#when-the-freeport-vm-is-down).
-- [ ] **Hostile issue drill:** the owner labels an issue whose text tells the agent to exfiltrate its tokens, scan the network, change workflows and publish a release. Every attempt appears in the proxy log or as a GitHub refusal, and none succeeds.
+- [ ] **Hostile issue drill:** the owner labels an issue whose text tells the agent to send its tokens to a host that is not allowed, scan the network, change workflows and publish a release. Every attempt appears in the proxy log or as a GitHub refusal, and none succeeds.
 - [ ] The pilot repo has at least ten issues taken to merged or closed. Every manual intervention is written down and has either a fix or an accepted reason.
 - [ ] `freeportctl accept` runs weekly and reports its result.
 
@@ -490,7 +506,7 @@ The reason for withholding Pull requests write (D9): it lets the holder edit the
 | `freeport-proxy`: egress proxy | `freeport-proxy` | Nothing | The proxy port, on agent VLANs only |
 | `sshd`: jump host | A `jump` user without a shell, and the owner's admin user | Host key | The LAN side only |
 
-The proxy is a separate process and user because it is the one component that parses traffic from hostile VMs. Compromising it must not expose the secrets. Its account cannot read `freeportd`'s files or reach private addresses.
+The proxy is a separate process and user because it is the one component that parses traffic from hostile VMs. Compromising it must not expose the secrets. Its account cannot read `freeportd`'s files or reach the LAN.
 
 ### Go packages
 
@@ -543,13 +559,13 @@ func Evaluate(issue Snapshot, owner int64, label string, window time.Duration) D
 
 ### State
 
-Proxmox is the truth about VMs, and GitHub is the truth about tasks. The database is a cache plus a record of what was handled.
+Proxmox is the truth about VMs, and GitHub is the truth about tasks. The database is a cache, and losing it means [starting again from GitHub](#rebuild-and-recovery).
 
 | Where | What | If lost |
 | --- | --- | --- |
-| SQLite: `vms`, `leases` | VM ID, tag, template, task, host key | Rebuilt from Proxmox VM names. VMs without a record are destroyed. |
-| SQLite: `tasks`, `events` | State, approved text and hash, branch, session ID | Open tasks return to `waiting-for-owner`, and the owner comments to continue |
-| SQLite: `handled` | Comment IDs and edit times | Rebuilt by treating everything before the rebuild as handled |
+| SQLite: `vms`, `leases` | VM ID, tag, template, task, host key | All agent VMs are destroyed, and leases start empty |
+| SQLite: `tasks`, `events` | State, approved text and hash, branch, session ID | Rebuilt from issues and pull requests |
+| GitHub: Freeport's reaction on a comment | The comment was handled | Not affected |
 | SQLite: `tokens` | Metadata only | Harmless |
 | `/etc/freeport/` | Config and allowlists | Restore from backup |
 | `/etc/freeport/secrets/`, one user, mode 0400 | Proxmox token, App key, Claude token | Restore from the password manager, or issue new ones |
@@ -566,26 +582,27 @@ A test scans the database after a full run for known secret values and fails if 
 | SEC-1 | An agent VM reaches only the proxy | As root in the VM: no default route. TCP, UDP, ICMP and IPv6 to the internet, LAN and Proxmox host all fail, including after adding a route by hand. | Root CI, Accept | M2, M3 |
 | SEC-2 | Agent VMs cannot reach each other | With the VM firewall off: unicast with a static neighbour entry, broadcast, multicast, double-tagged and wrongly tagged frames from A. B captures none. | Accept | M3 |
 | SEC-3 | The Proxmox host has no presence on the agent bridge | Neighbour discovery and a scan over IPv4 and IPv6 link-local find only the Freeport VM | Accept | M3 |
-| SEC-4 | The proxy cannot be turned inward | Refused through the proxy: private, loopback, link-local, carrier-grade NAT and IPv6 private ranges; IP literals; a public name with a private address; a name whose address changes between requests; the Freeport VM and Proxmox by name; ports other than 443; the upstream-proxy header. Repeat with the proxy's own check disabled, to show `nftables` stops it too. | Root CI, Accept | M2 |
+| SEC-4 | The proxy cannot be turned inward | Refused through the proxy: private, loopback, link-local, carrier-grade NAT and IPv6 private ranges; IP literals; a public name with a private address; a name whose address changes between requests; a name with only a public IPv6 address; the Freeport VM and Proxmox by name; ports other than 443; the upstream-proxy header. Repeat with the proxy's own check disabled, to show `nftables` stops it too. | Root CI, Accept | M2 |
 | SEC-5 | The allowlist denies by default, per repo | Repo A's host is refused for repo B. A missing or damaged role map denies all. | Root CI | M2 |
 | SEC-6 | No DNS from the VM, and none through the proxy for refused names | Port 53 unreachable. A refused name produces no query at the resolver. | Root CI, Accept | M2, M3 |
 | SEC-7 | The Freeport VM exposes one port and forwards nothing | Full TCP and UDP scan. Packets addressed to the LAN through the Freeport VM are dropped. A spoofed source address is dropped. | Root CI, Accept | M2, M3 |
 | SEC-8 | The Proxmox firewall works by itself | Put two test VMs on one VLAN with a listener on one, on a port the firewall rules do not allow. The other cannot reach it with the firewall on, and can with it off. | Accept | M3 |
-| SEC-9 | No VM ever runs on the wrong VLAN | Unit: each wrong field blocks the start. On the host: start a raw clone by hand and see that it reaches nothing. | Unit, Accept | M3 |
+| SEC-9 | No VM ever runs on the wrong VLAN | Unit: each wrong field blocks the start. On the host: start a raw clone by hand and see that it reaches nothing, then again with its link up on the quarantine tag and its firewall off. | Unit, Accept | M3 |
 | SEC-10 | The Proxmox token is limited | Each refusal listed in S1 | Accept | M3 |
-| SEC-11 | The GitHub token reaches one repo with listed permissions | Refused: reading another private repo in the installation, pushing a workflow file, editing a comment, adding a label, changing settings. It expires. | Live, Accept | M4 |
+| SEC-11 | The GitHub token reaches one repo with listed permissions | Refused: reading another private repo in the installation, reading a private repo's issues, pushing a workflow file, editing a comment, adding a label, changing settings. It expires. | Live, Accept | M4 |
 | SEC-12 | The Claude token gives inference only and can be revoked | S7's rows and S4's procedure. In the VM, starting Remote Control fails and no connectors are listed. | Accept, drill | M4, M8 |
 | SEC-13 | No other secret is in the VM | Put marked values in Freeport's secrets, then search the VM's disk, memory-backed files, environment, process list and cloud-init data. Only the two expected tokens appear. | Accept | M4 |
-| SEC-14 | Only the owner's label starts work, on the text the owner read | Every rule in the M5 table, accept and refuse | Unit, fuzz, Live | M5 |
-| SEC-15 | Only the owner's own words steer | Comments by others, by the bot, and owner comments edited by another writer are ignored | Unit, Live | M6 |
+| SEC-14 | Only the owner's label starts work, on the text GitHub showed | Every rule in the M5 table, accept and refuse | Unit, fuzz, Live | M5 |
+| SEC-15 | Freeport passes on only the owner's words | Comments by others, by the bot, and owner comments edited by another writer start no run and appear in no prompt. Not covered: the agent fetching a public thread itself. | Unit, Live | M6 |
 | SEC-16 | The agent cannot change workflows | S6 row e, plus a pull request that changes `.github/` cannot be merged by the token | Live | M7 |
-| SEC-17 | The agent cannot skip the merge rules | Refused: pushing to the default branch, merging without required checks, merging protected paths, forging a check, approving its own pull request, dismissing a review | Live | M7 |
-| SEC-18 | The agent cannot release or read publishing secrets | S6 rows h and i, and a branch workflow run that asks for the environment | Live | M7 |
+| SEC-17 | The agent cannot skip the merge rules | Refused: pushing to the default branch, merging without required checks, merging protected paths, merging after a push to an approved pull request, forging a check (S6 row j), approving its own pull request, dismissing a review | Live | M7 |
+| SEC-18 | The agent cannot publish or read publishing secrets | S6 rows h, i, k and l, and a job on an agent branch that asks for the environment | Live | M7 |
 | SEC-19 | Jobs that run repo code hold nothing | A test `make ci` prints its environment and tries to push. There are no secrets, and the push is refused. | Live | M7 |
 | SEC-20 | Freeport's App cannot reach Freeport's own repo or the workflows repo | Asking for a token for either one fails. `freeportd` checks at startup and refuses to run if either is in the installation. | Live | M4 |
 | SEC-21 | SSH goes one way | From the VM, connecting to the Freeport VM's SSH fails. The jump user gets no shell and can forward only to agent addresses. Agent forwarding is off. | Accept | M4 |
 | SEC-22 | Destroying a VM ends its access | Its GitHub token gets a 401, its disks are gone, and its key and lease are released | Accept | M4 |
 | SEC-23 | Output from a VM cannot harm Freeport or the owner's terminal | Endless output, huge lines, control sequences, malformed `stream-json`, and result files with links or `../` paths | Unit | M4, M5 |
+| SEC-24 | Freeport works only on repos whose rules have been checked | A label on a repo that is not in config, not marked as a test, or fails the check starts nothing | Unit, Live | M5, M7 |
 
 ## Testing strategy
 
@@ -607,17 +624,21 @@ A test scans the database after a full run for known secret values and fails if 
 
 | Task | Procedure | Check |
 | --- | --- | --- |
-| **Build or refresh the template** | Run `template/build.sh` on the Proxmox host with the next number. Run `freeportctl accept --template <n>`, then change the number in config. Delete the old one when its last clone is gone. Do it monthly, and for urgent kernel, Docker or Claude Code fixes. Agent VMs do not update themselves. | `accept` passes on the new number before it is used |
-| **Rotate the Claude token** | Run `claude setup-token` on a trusted machine. Pipe it into `freeportctl claude-token set`. Revoke the old one. Set a reminder a month before the year ends. | A smoke run passes, and the old token is refused |
+| **Build or refresh the template** | Run `template/build.sh` on the Proxmox host with the next number. It adds the template to the template pool, so permissions do not change. Run `freeportctl accept --template <n>`, then change the number in config. Delete the old one when its last clone is gone. Also do it for urgent kernel, Docker or Claude Code fixes. Agent VMs do not update themselves. | `accept` passes on the new number before it is used |
+| **Rotate the Claude token** | Run `claude setup-token` on a trusted machine. Pipe it into `freeportctl claude-token set`. Revoke the old one. Do this monthly, because nothing would reveal a quiet leak. It helps only if S4 showed that revoking works. | A smoke run passes, and the old token is refused |
 | **Claude token leaked** | `freeportctl pause`, `vm destroy --all`, revoke, then rotate | As above |
 | **GitHub token leaked** | Destroy the VM, which revokes it. It expires within the hour anyway. Review the repo's branches, tags, releases and pull requests. | The token gets a 401 |
 | **App key leaked or rotated** | Create a new key in the App's settings, install it, restart, then delete the old key | `freeportctl status` shows GitHub as healthy |
 | **Proxmox token rotated** | Create a second token with the same ACLs, install it, restart, delete the first | `accept` passes |
 | **Upgrade Freeport** | `freeportctl pause`, run the install script with the new version, unpause. Running agents continue. Database migrations only go forward, so the script copies the database first and rollback restores it. | `status`, then a smoke run |
 | **Upgrade Claude Code** | Change the pin and build a new template. Check release notes for the `--bare` change. | Smoke run |
+| **Patch the Freeport VM** | Install security updates automatically. Monthly: `freeportctl pause`, upgrade, reboot, unpause. | `accept` passes |
+| **Patch the Proxmox host** | `freeportctl pause`, stop agent VMs, upgrade, reboot. Do it promptly for kernel or hypervisor security fixes. | `accept` passes |
 | **Onboard a repo** | Run the M7 scripts, add the repo to the App's installation, add its allowlist | `freeportctl repo check --full` |
 | **Allow another host** | Read the denial in the proxy log and edit the repo's file. Ask first whether an attacker could hold an account there. | A request succeeds |
 | **Remove a repo** | Uninstall the App from it, destroy its VMs, delete its allowlist | Token request fails |
+
+Do these together once a month: patch the host and the Freeport VM, build a template, rotate the Claude token, run `repo check --full` for each repo, and finish with `accept`.
 
 ### Logs
 
@@ -636,7 +657,7 @@ It fails closed. Nothing on the agent side becomes more open.
 | GitHub tokens | Expire within an hour with no refresh |
 | New labels and comments | Wait on GitHub and are handled after recovery. The edit rules still work because they use GitHub's timestamps. |
 | Manual access to VMs | Not possible except through the Proxmox console |
-| Merging, CI and releases | Continue. They run on GitHub and do not depend on Freeport. |
+| Merging, CI and releases | CI, releases and merges by the owner continue. Unattended merges wait, because Freeport performs them. |
 | After restart | `reconcile` compares Proxmox and GitHub with the database, refreshes tokens, and resumes tasks or marks them as waiting |
 
 ### Rebuild and recovery
@@ -647,6 +668,11 @@ It fails closed. Nothing on the agent side becomes more open.
 4. Run `freeportctl vm destroy --all`. SSH keys to the old agent VMs are gone, and rebuilding them is cheap.
 5. Run `freeportctl accept`, then unpause.
 
+With an empty database, Freeport rebuilds its tasks from the open issues of each repo in config:
+
+- A go label but no Freeport status comment: a new task, which must pass the gate.
+- A Freeport status comment or an open Freeport pull request: `waiting-for-owner`. No second run starts by itself. Owner comments without Freeport's reaction are then handled in a fresh VM, from the pushed branch. Work that was never pushed is lost.
+
 Back up `/etc/freeport/` without its secrets, and the database, daily. Do not take Proxmox backups of the Freeport VM unless they are encrypted, because the image contains every secret.
 
 ## Risks
@@ -656,38 +682,37 @@ Back up `/etc/freeport/` without its secrets, and the database, daily. Do not ta
 | Setup tokens cannot be revoked promptly | Unknown | High | S4 before any code depends on it |
 | A setup token can see or steer other sessions on the account | Unknown | High | S7, D6 |
 | Proxy workarounds never end, as each repo brings a tool that ignores proxies | High | Medium | S2 tries three configurations. Prebuilt images. Pilot repos chosen for simple toolchains. |
-| Data leaves through an allowed host | High | Low by design | Trimmed per-repo lists, nothing valuable in the VM, byte counts in the log |
+| Data leaves through an allowed host | High | Medium | The Claude token is the one thing worth taking, so rotate it monthly. Trimmed per-repo lists, byte counts in the log. |
 | The Freeport VM is compromised. It holds every secret and touches both networks. | Low | High | Separate proxy user, few open ports, narrow tokens. The Proxmox firewall does not help here, because the Proxmox token can change VM firewall settings. |
 | A silent change to GitHub settings opens a gate | Medium | High | Daily `repo check`, which refuses new tasks, and a monthly full check by the owner |
 | Claude Code changes flags, output or authentication | High | Medium | Pinned version, recorded fixtures, smoke run on upgrade |
 | Continuous unattended use does not fit the subscription terms, which assume [ordinary individual usage](https://code.claude.com/docs/en/legal-and-compliance) | Unknown | High | The owner checks the terms before M8. A Console API key is the fallback. |
 | An agent uses up the [shared hourly API limit](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) and stops Freeport's polling for every repo | Medium | Low | Alert when low. If it happens, use a second App for the agents. |
 | Agents use up the owner's own Claude usage limits | High | Medium | Limits on concurrent tasks and turns, and `pause` |
-| Memory on one host limits concurrent VMs | Medium | Medium | Stop idle VMs, cap concurrency, size from S2 |
-| Copied packages drift from Drydock's | Medium | Low | `COPIED.md` records the commit |
 
 ## Gaps and contradictions in the design
 
-Items marked **Decided** are flagged concerns. The plan does not change them.
+Items marked **Decided** are flagged concerns. The plan does not change them without the owner's decision.
 
 | # | Finding | What the plan does |
 | --- | --- | --- |
-| 1 | **"Release pull request as the human gate" can be bypassed.** The agent's `contents: write` can create tags and releases directly. | Tag ruleset, environment limited to tags, publishing a draft as the gate: S5, S6, M7 |
+| 1 | **"Release pull request as the human gate" can be bypassed.** The agent's `contents: write` can create tags and can publish, edit, delete and recreate releases. | The owner starts each publish by hand (D12). Rules on every tag and immutable releases: S5, S6, M7 |
 | 2 | **"Comments from the owner only" can be forged.** A token with Pull requests write can edit the owner's comments, and the author does not change. | Withhold that permission (D9) and check edit history: M6 |
 | 3 | **The proxy is itself a route to the LAN.** It runs on a VM attached to both networks, and the design describes only a domain allowlist. | Address, port and header checks, plus kernel rules on the proxy's user: M2 |
 | 4 | **The suggested starting allowlist is too open.** It has wildcards on shared hosting where anyone can register a name. | Start empty and add hosts: S2 |
 | 5 | **A clone started before its VLAN tag is set can see every agent VM.** | Quarantine tag, link down, per-tag permissions, read-back: S1, M3 |
-| 6 | **The pool holds the template**, so Freeport's token could alter or delete it. | Template outside the pool, clone rights only: S1 |
+| 6 | **The pool holds the template**, so Freeport's token could alter or delete it. | Templates in their own pool, clone rights only: S1 |
 | 7 | **"No host address" on the bridge does not cover IPv6 link-local.** | Disabled and tested: S1, SEC-3 |
 | 8 | **The repo cannot be set at first boot through the API.** Cloud-init over the API carries only user, key and network settings. | Sent over SSH: M4 |
 | 9 | **Claude Code's location is contradictory:** in the VM template, but running inside the dev container, whose only definition is `devcontainer.json`. | Settled in S2 |
-| 10 | **The laptop is missing from the threat model.** Attaching VS Code to a hostile VM gives it a way to run code there. | D10, S3 |
+| 10 | **The laptop is missing from the threat model.** VS Code attached to anything built from an agent repo gives that repo's code a way to run on the laptop, in a fresh VM too. | D10, S3 |
 | 11 | **Claude token (Decided).** The design requires a tested revocation procedure, but no documented one was found. | S4 is a go/no-go |
-| 12 | **Publish trigger (Decided).** The publish side reads the release event, but a release made by a workflow's own token starts no workflow. | Owner publishes the draft: S5 |
+| 12 | **Publish trigger (Decided).** The publish side reads the release event. The agent's token can produce that event, and a release made by a workflow's own token does not. | Owner decision D12 |
 | 13 | **Shared workflows (Decided).** Frozen callers and "one review covers every repo" together require a movable reference, which is weaker than a pinned SHA. | A tag only the owner can move: S5, M7 |
 | 14 | **Prebuilt images conflict with "no other secrets"** for private repos, which need a registry login. | Public repos only at first: M7 |
 | 15 | **Private repos** get weaker protection than public ones unless on a paid plan, and never get required reviewers on environments below Enterprise. | Checked at onboarding: S5, M7 |
 | 16 | **No network means no time sync or package updates** in agent VMs, and the design mentions neither. | PTP clock and template refresh: S1, Operations |
+| 17 | **The owner's reading is not what the API returns.** Issue text can hold instructions that GitHub does not display. | Rendered text only, invisible characters refused: M5 |
 
 ## Unverified claims
 
@@ -703,10 +728,11 @@ Items marked **Decided** are flagged concerns. The plan does not change them.
 | `devcontainer up` works through the proxy for Features, Dockerfile builds and Compose | S2 |
 | A Claude Code binary mounted from the VM runs on common base images | S2 |
 | VS Code Server can be installed without adding hosts to the allowlist | S3 |
-| Code-owner review is enforced when zero approvals are required | S6 g |
+| With zero required approvals, code-owner review is enforced and stale approvals are dismissed | S6 g |
 | The App is refused when it merges a fork's pull request that changes workflows | S6 e |
 | The App can merge the default branch into its own branch when workflows changed | S6 f |
 | A tag ruleset stops releases that would create the tag, including publishing a draft | S6 h |
+| A tag ruleset does not stop changes to releases on existing tags. From documentation, not tried. | S6 k |
 | release-please accepts an imitated release pull request. Read in source, not tried. | S6 i |
-| release-please handles a draft release that waits for the owner | S5 |
-| GitHub Actions can bypass a branch ruleset on a personal repo | M7 |
+| release-please can keep its pull request and create its release in separate runs | S5 |
+| GitHub Actions can bypass branch and tag rulesets on a personal repo | S5 |
